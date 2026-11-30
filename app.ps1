@@ -6,8 +6,14 @@ try { $h = [Native.Win]::GetConsoleWindow(); if ($h -ne [IntPtr]::Zero) { [void]
 $root   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $inDir  = Join-Path $root 'input'
 $outDir = Join-Path $root 'output'
-$exe    = Join-Path $root 'bin\decoder.exe'
 New-Item -ItemType Directory -Force -Path $inDir, $outDir | Out-Null
+
+$decoderSrc = Join-Path $root 'decoder.cs'
+if (-not (Test-Path -LiteralPath $decoderSrc)) {
+  [void][System.Windows.Forms.MessageBox]::Show("找不到 decoder.cs，请把完整文件夹放回原处。", '开壳', 'OK', 'Error')
+  exit
+}
+Add-Type -Path $decoderSrc
 
 $cBg     = [System.Drawing.Color]::FromArgb(24, 26, 32)
 $cPanel  = [System.Drawing.Color]::FromArgb(32, 35, 43)
@@ -53,7 +59,6 @@ $lblSub.Location = New-Object System.Drawing.Point(24, 48)
 $lblSub.Size = New-Object System.Drawing.Size(560, 20)
 $form.Controls.Add($lblSub)
 
-# ---- 拖放区 ----
 $drop = New-Object System.Windows.Forms.Panel
 $drop.Location = New-Object System.Drawing.Point(24, 78)
 $drop.Size = New-Object System.Drawing.Size(712, 86)
@@ -61,12 +66,12 @@ $drop.BackColor = $cPanel
 $drop.AllowDrop = $true
 $drop.BorderStyle = 'None'
 $drop.Add_Paint({
-  param($s, $e)
-  $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(74, 80, 96), 1)
-  $pen.DashStyle = 'Dash'
-  $e.Graphics.DrawRectangle($pen, 1, 1, ($s.Width - 3), ($s.Height - 3))
-  $pen.Dispose()
-})
+    param($s, $e)
+    $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(82, 90, 106), 1)
+    $pen.DashStyle = 'Dash'
+    $e.Graphics.DrawRectangle($pen, 1, 1, ($s.Width - 3), ($s.Height - 3))
+    $pen.Dispose()
+  })
 $form.Controls.Add($drop)
 
 $lblDrop = New-Object System.Windows.Forms.Label
@@ -87,7 +92,6 @@ $lblDropHint.Dock = 'Bottom'
 $lblDropHint.Height = 22
 $drop.Controls.Add($lblDropHint)
 
-# ---- 列表 ----
 $list = New-Object System.Windows.Forms.ListView
 $list.Location = New-Object System.Drawing.Point(24, 178)
 $list.Size = New-Object System.Drawing.Size(712, 300)
@@ -106,12 +110,10 @@ $list.MultiSelect = $false
 $list.AllowDrop = $true
 $form.Controls.Add($list)
 
-# ---- 进度条 ----
 $bar = New-Object System.Windows.Forms.ProgressBar
 $bar.Location = New-Object System.Drawing.Point(24, 490)
 $bar.Size = New-Object System.Drawing.Size(712, 8)
 $bar.Maximum = 1000
-$bar.Value = 0
 $form.Controls.Add($bar)
 
 $lblStatus = New-Object System.Windows.Forms.Label
@@ -131,7 +133,6 @@ $lblSum.Location = New-Object System.Drawing.Point(440, 504)
 $lblSum.Size = New-Object System.Drawing.Size(296, 20)
 $form.Controls.Add($lblSum)
 
-# ---- 按钮 ----
 function New-Btn($text, $x, $w, $accent) {
   $b = New-Object System.Windows.Forms.Button
   $b.Text = $text
@@ -158,7 +159,6 @@ $btnStart = New-Btn '开始解码' 144 130 $true
 $btnOpen  = New-Btn '打开输出目录' 284 130 $false
 $btnClear = New-Btn '清空列表' 424 110 $false
 
-# ---- 数据 ----
 $script:items = @()
 $script:running = $false
 $script:total = 0
@@ -167,8 +167,21 @@ $script:okCount = 0
 $script:failCount = 0
 
 function Update-Summary {
-  $GB = 0
   $lblSum.Text = ('共 {0} 个文件 · 解码 {1} 成 {2} 败' -f $script:items.Count, $script:okCount, $script:failCount)
+}
+
+function Add-NcmFile($fi) {
+  foreach ($it in $script:items) { if ($it.Path -eq $fi.FullName) { return } }
+  $row = New-Object System.Windows.Forms.ListViewItem($fi.Name)
+  [void]$row.SubItems.Add(('{0:N1} MB' -f ($fi.Length / 1MB)))
+  [void]$row.SubItems.Add('等待解码')
+  $row.ForeColor = $cText
+  [void]$list.Items.Add($row)
+  $script:items += [pscustomobject]@{ Path = $fi.FullName; Row = $row; State = 'wait' }
+  $list.EnsureVisible($list.Items.Count - 1)
+  Update-Summary
+  $lblStatus.Text = ('已加入 {0} 个文件，点「开始解码」' -f $script:items.Count)
+  $lblStatus.ForeColor = $cDim
 }
 
 function Add-NcmPath([string]$p) {
@@ -179,25 +192,6 @@ function Add-NcmPath([string]$p) {
   }
 }
 
-function Add-NcmFile($fi) {
-  foreach ($it in $script:items) { if ($it.Path -eq $fi.FullName) { return } }
-  $row = New-Object System.Windows.Forms.ListViewItem($fi.Name)
-  [void]$row.SubItems.Add(('{0:N1} MB' -f ($fi.Length / 1MB)))
-  [void]$row.SubItems.Add('等待解码')
-  $row.ForeColor = $cText
-  [void]$list.Items.Add($row)
-  $script:items += [pscustomobject]@{
-    Path = $fi.FullName
-    Row = $row
-    State = 'wait'
-    OutFile = $null
-  }
-  $list.EnsureVisible($list.Items.Count - 1)
-  Update-Summary
-  $lblStatus.Text = ('已加入 {0} 个文件，点「开始解码」' -f $script:items.Count)
-  $lblStatus.ForeColor = $cDim
-}
-
 function Pick-Files {
   $dlg = New-Object System.Windows.Forms.OpenFileDialog
   $dlg.Filter = '网易云音乐 (*.ncm)|*.ncm|所有文件 (*.*)|*.*'
@@ -206,7 +200,6 @@ function Pick-Files {
   if ($dlg.ShowDialog() -eq 'OK') { foreach ($f in $dlg.FileNames) { Add-NcmPath $f } }
 }
 
-# ---- 拖放事件 ----
 $onDragEnter = {
   param($s, $e)
   if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = 'Copy' } else { $e.Effect = 'None' }
@@ -214,19 +207,13 @@ $onDragEnter = {
 $onDragDrop = {
   param($s, $e)
   $paths = $e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)
-  $drop.BackColor = $cPanel
   foreach ($p in $paths) { Add-NcmPath $p }
 }
-$form.Add_DragEnter($onDragEnter)
-$form.Add_DragDrop($onDragDrop)
-$drop.Add_DragEnter($onDragEnter)
-$drop.Add_DragDrop($onDragDrop)
-$lblDrop.Add_DragEnter($onDragEnter)
-$lblDrop.Add_DragDrop($onDragDrop)
-$list.Add_DragEnter($onDragEnter)
-$list.Add_DragDrop($onDragDrop)
+foreach ($ctl in @($form, $drop, $lblDrop, $list)) {
+  $ctl.Add_DragEnter($onDragEnter)
+  $ctl.Add_DragDrop($onDragDrop)
+}
 
-# ---- 解码（定时器驱动的单文件流水，界面不卡）----
 function Step-One {
   $item = $null
   foreach ($it in $script:items) { if ($it.State -eq 'wait') { $item = $it; break } }
@@ -247,53 +234,28 @@ function Step-One {
   $lblStatus.Text = ('正在解码：{0}' -f $item.Row.Text)
   $lblStatus.ForeColor = $cDim
 
-  $produced = $null
+  $fmt = $null; $ti = $null; $ar = $null
+  $outPath = $null
   try {
-    $lines = & $exe $item.Path 2>&1
-    foreach ($line in $lines) {
-      $s = "$line".Trim()
-      if ($s -match '\.(mp3|flac|wav)$' -and (Test-Path -LiteralPath $s)) { $produced = $s }
-    }
-  } catch { }
-  if (-not $produced) {
-    $stem = [System.IO.Path]::GetFileNameWithoutExtension($item.Path)
-    foreach ($ext in '.mp3', '.flac', '.wav') {
-      $cand = Join-Path (Split-Path -Parent $item.Path) ($stem + $ext)
-      if (Test-Path -LiteralPath $cand) { $produced = $cand; break }
-    }
-  }
-
-  if (-not $produced) {
+    $outPath = [KaiKeDecoder]::Decode($item.Path, $outDir, [ref]$fmt, [ref]$ti, [ref]$ar)
+  } catch {
     $item.State = 'fail'
     $item.Row.SubItems[2].Text = '失败'
     $item.Row.ForeColor = $cFail
     $script:failCount++
-  } else {
-    $name = [System.IO.Path]::GetFileName($produced)
-    $dest = Join-Path $outDir $name
-    $i = 2
-    while (Test-Path -LiteralPath $dest) {
-      $bn = [System.IO.Path]::GetFileNameWithoutExtension($name)
-      $ext = [System.IO.Path]::GetExtension($name)
-      $dest = Join-Path $outDir ('{0} ({1}){2}' -f $bn, $i, $ext)
-      $i++
-    }
-    try {
-      Move-Item -LiteralPath $produced -Destination $dest -Force
-      $mb = (Get-Item -LiteralPath $dest).Length / 1MB
-      $fmt = ([System.IO.Path]::GetExtension($dest).Trim('.').ToUpper())
-      $item.State = 'ok'
-      $item.Row.SubItems[1].Text = ('{0:N1} MB' -f $mb)
-      $item.Row.SubItems[2].Text = ('完成 · {0}' -f $fmt)
-      $item.Row.ForeColor = $cOk
-      $script:okCount++
-    } catch {
-      $item.State = 'fail'
-      $item.Row.SubItems[2].Text = '移动失败'
-      $item.Row.ForeColor = $cFail
-      $script:failCount++
-    }
+    $lblStatus.Text = ('失败：{0}（{1}）' -f $item.Row.Text, $_.Exception.Message)
+    $lblStatus.ForeColor = $cFail
+    $script:done++
+    if ($script:total -gt 0) { $bar.Value = [int]([Math]::Min(1000, ($script:done / $script:total) * 1000)) }
+    return
   }
+
+  $mb = (Get-Item -LiteralPath $outPath).Length / 1MB
+  $item.State = 'ok'
+  $item.Row.SubItems[1].Text = ('{0:N1} MB' -f $mb)
+  $item.Row.SubItems[2].Text = ('完成 · {0}' -f ([System.IO.Path]::GetExtension($outPath).Trim('.').ToUpper()))
+  $item.Row.ForeColor = $cOk
+  $script:okCount++
 
   $script:done++
   if ($script:total -gt 0) { $bar.Value = [int]([Math]::Min(1000, ($script:done / $script:total) * 1000)) }
@@ -303,7 +265,6 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 60
 $timer.Add_Tick({ if ($script:running) { try { Step-One } catch { } } })
 
-# ---- 按钮事件 ----
 $btnAdd.Add_Click({ Pick-Files })
 $btnClear.Add_Click({
     $script:items = @()
@@ -329,7 +290,6 @@ $btnStart.Add_Click({
     $timer.Start()
   })
 
-# 启动时把 input 里已有的 ncm 自动列出来
 foreach ($f in (Get-ChildItem -LiteralPath $inDir -Filter *.ncm -Recurse -File -ErrorAction SilentlyContinue)) { Add-NcmFile $f }
 if ($script:items.Count -gt 0) { $lblStatus.Text = ('input 文件夹里发现 {0} 个 ncm，点「开始解码」' -f $script:items.Count) }
 
