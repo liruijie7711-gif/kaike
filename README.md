@@ -56,9 +56,7 @@ output/        解码输出目录（不纳入版本管理）
 
 ## 许可
 
-本项目采用 **PolyForm Noncommercial License 1.0.0**（非商业许可），协议全文见 [LICENSE](LICENSE)。
-
-白话版：
+本项目采用 **PolyForm Noncommercial License 1.0.0**（非商业许可）。
 
 - **可以**：自己用、学习研究、改代码、发给朋友，不要钱，也不用问作者
 - **不可以**：拿它或它的修改版去卖钱、捆进收费产品、用于任何以盈利为目的的业务
